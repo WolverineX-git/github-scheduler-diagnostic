@@ -1,0 +1,48 @@
+name: Internal dispatch probe
+run-name: ${{ inputs.parent == '' && 'Probe start' || format('Probe child {0}', inputs.parent) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      parent:
+        description: Internal parent run ID. Leave blank for the probe.
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: internal-dispatch-probe
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  dispatch:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.parent == '' && github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Send exactly one workflow_dispatch with GITHUB_TOKEN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/internal-dispatch-probe.yml/dispatches" \
+            -f ref=main -f "inputs[parent]=$GITHUB_RUN_ID"
+
+  verify:
+    if: github.ref == 'refs/heads/main' && inputs.parent != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    steps:
+      - name: Check actor and event on the child run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_ACTOR" = 'github-actions[bot]'
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --jq '{id, event, actor: .actor.login, display_title}'
